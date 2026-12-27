@@ -41,6 +41,7 @@ import {
   AppSelect,
   AppBadge,
   AppButton,
+  AppColumnPicker,
   AppFilterSheet,
   AppIcon,
   AppCollectionState,
@@ -64,12 +65,33 @@ import AccessKeyRestrictions from './AccessKeyRestrictions.vue'
 import AccessKeyHandoff from './AccessKeyHandoff.vue'
 import AccessKeyPanel from './AccessKeyPanel.vue'
 import AccessKeyQuotaResetDialog from './AccessKeyQuotaResetDialog.vue'
+import { accessKeyColumns, useAccessKeyColumns, type AccessKeyColumnId } from './access-key-columns'
 import { accessState, accessTime } from './access-key-display'
 
 const { t, n, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const isMobile = useMobileLayout()
+const columns = useAccessKeyColumns(isMobile)
+const columnLabels: Record<AccessKeyColumnId, string> = {
+  key: 'accessKeys.key',
+  restrictions: 'accessKeys.restrictions',
+  rpm: 'rpm.hourPeakShort',
+  state: 'accessKeys.state',
+  record: 'accessKeys.recordRequestBody.column',
+  expires: 'accessKeys.expires',
+  last_request: 'accessKeys.lastRequest',
+}
+const pickerColumns = computed(() =>
+  accessKeyColumns.map((column) => ({ id: column.id, label: t(columnLabels[column.id]) })),
+)
+const pickerLabels = computed(() => ({
+  title: t('ui.columnSettings'),
+  count: t('ui.columnCount', { count: n(columns.selected.value.length) }),
+  search: t('ui.searchColumns'),
+  showAll: t('ui.showAllColumns'),
+  reset: t('ui.defaultColumns'),
+}))
 const mobileFilterCount = computed(
   () => summary.value.filter((item) => ['group', 'expiry', 'sort'].includes(item.key)).length,
 )
@@ -370,6 +392,9 @@ usePageRefresh({
   updatedAt: () => query.dataUpdatedAt.value,
 })
 useMessageSource(() =>
+  columns.failed.value ? { tone: 'warning', text: t('accessKeys.columnsNotSaved') } : undefined,
+)
+useMessageSource(() =>
   query.isError.value && query.data.value
     ? {
         text: t('accessKeys.stale'),
@@ -385,7 +410,7 @@ onScopeDispose(() => {
 })
 </script>
 <template>
-  <div class="modern-access-workspace">
+  <div class="modern-access-workspace" :style="columns.style.value">
     <form
       class="modern-access-toolbar"
       role="search"
@@ -453,7 +478,16 @@ onScopeDispose(() => {
         @click="mobileFilters = true"
       />
       <div class="modern-access-toolbar-actions">
-        <AppSortMenu
+        <AppColumnPicker
+          v-if="!isMobile"
+          :columns="pickerColumns"
+          :selected="columns.selected.value"
+          :labels="pickerLabels"
+          :min-selected="0"
+          @toggle="columns.toggle"
+          @reset="columns.reset"
+          @all="columns.showAll"
+        /><AppSortMenu
           v-if="!isMobile"
           :model-value="filters.sort"
           :label="t('accessKeys.sort')"
@@ -488,13 +522,15 @@ onScopeDispose(() => {
     >
       <template #header
         ><div class="modern-access-row modern-access-head" aria-hidden="true">
-          <span>{{ t('accessKeys.name') }}</span><span>{{ t('accessKeys.key') }}</span
-          ><span>{{ t('accessKeys.restrictions') }}</span
-          ><span>{{ t('rpm.hourPeakShort') }}</span
-          ><span>{{ t('accessKeys.state') }}</span
-          ><span>{{ t('accessKeys.recordRequestBody.column') }}</span
-          ><span>{{ t('accessKeys.expires') }}</span
-          ><span>{{ t('accessKeys.lastRequest') }}</span
+          <span>{{ t('accessKeys.name') }}</span><span v-if="columns.shown('key')">{{
+            t('accessKeys.key')
+          }}</span
+          ><span v-if="columns.shown('restrictions')">{{ t('accessKeys.restrictions') }}</span
+          ><span v-if="columns.shown('rpm')">{{ t('rpm.hourPeakShort') }}</span
+          ><span v-if="columns.shown('state')">{{ t('accessKeys.state') }}</span
+          ><span v-if="columns.shown('record')">{{ t('accessKeys.recordRequestBody.column') }}</span
+          ><span v-if="columns.shown('expires')">{{ t('accessKeys.expires') }}</span
+          ><span v-if="columns.shown('last_request')">{{ t('accessKeys.lastRequest') }}</span
           ><span>{{ t('accessKeys.actions') }}</span>
         </div></template
       >
@@ -557,7 +593,7 @@ onScopeDispose(() => {
                 ><AppOverflowText :text="row.name"
               /></AppButton>
             </div>
-            <div class="modern-access-key">
+            <div v-if="columns.shown('key')" class="modern-access-key">
               <AppCopyValue
                 :key="row.updated_at_ms"
                 :value="row.masked_key"
@@ -565,18 +601,29 @@ onScopeDispose(() => {
                 :label="t('accessKeys.copy')"
               />
             </div>
-            <div class="modern-access-limits" :data-label="t('accessKeys.restrictions')">
+            <div
+              v-if="columns.shown('restrictions')"
+              class="modern-access-limits"
+              :data-label="t('accessKeys.restrictions')"
+            >
               <AccessKeyRestrictions :row="row" :groups="groupMap" />
             </div>
-            <div class="modern-access-rpm" :data-label="t('rpm.hourPeakShort')">
+            <div
+              v-if="columns.shown('rpm')"
+              class="modern-access-rpm"
+              :data-label="t('rpm.hourPeakShort')"
+            >
               <span v-if="row.rpmPeakHour !== undefined">{{ n(row.rpmPeakHour) }}</span>
             </div>
-            <div :data-label="t('accessKeys.state')">
+            <div v-if="columns.shown('state')" :data-label="t('accessKeys.state')">
               <AppBadge :tone="accessState(row).tone" variant="plain" size="xs" dot>{{
                 t('accessKeys.' + accessState(row).key)
               }}</AppBadge>
             </div>
-            <div :data-label="t('accessKeys.recordRequestBody.column')">
+            <div
+              v-if="columns.shown('record')"
+              :data-label="t('accessKeys.recordRequestBody.column')"
+            >
               <span class="modern-sr-only">{{ t('accessKeys.recordRequestBody.column') }}</span>
               <AppBadge v-if="row.record_request_body" tone="warning" size="xs" dot>{{
                 t('accessKeys.recordRequestBody.enabled')
@@ -585,7 +632,11 @@ onScopeDispose(() => {
                 t('accessKeys.recordRequestBody.disabled')
               }}</AppBadge>
             </div>
-            <div class="modern-access-expiry" :data-label="t('accessKeys.expires')">
+            <div
+              v-if="columns.shown('expires')"
+              class="modern-access-expiry"
+              :data-label="t('accessKeys.expires')"
+            >
               <AppTooltip
                 :label="
                   row.expires_at_ms === null ? undefined : accessTime(row.expires_at_ms, locale)
@@ -597,7 +648,11 @@ onScopeDispose(() => {
                 }}</span></AppTooltip
               >
             </div>
-            <div class="modern-access-last-request" :data-label="t('accessKeys.lastRequest')">
+            <div
+              v-if="columns.shown('last_request')"
+              class="modern-access-last-request"
+              :data-label="t('accessKeys.lastRequest')"
+            >
               <AppOverflowText
                 :text="accessTime(row.last_request_at_ms, locale)"
                 :full-text="
@@ -723,6 +778,10 @@ onScopeDispose(() => {
 }
 
 .modern-access-workspace {
+  /* Fallbacks for the full grid; the column picker overrides them inline. */
+  --modern-access-columns: minmax(150px, 1.5fr) minmax(150px, 1.1fr) minmax(380px, 2.4fr) 112px 96px
+    96px 110px minmax(148px, 1fr) 116px;
+  --modern-access-columns-min: 1472px;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -763,12 +822,10 @@ onScopeDispose(() => {
 }
 .modern-access-row {
   display: grid;
-  grid-template-columns:
-    minmax(150px, 1.5fr) minmax(150px, 1.1fr) minmax(380px, 2.4fr)
-    112px 96px 96px 110px minmax(148px, 1fr) 116px;
+  grid-template-columns: var(--modern-access-columns);
   align-items: center;
   gap: var(--modern-space-3);
-  min-width: 1472px;
+  min-width: var(--modern-access-columns-min);
   padding-inline: var(--modern-space-2);
   text-align: left;
 }
